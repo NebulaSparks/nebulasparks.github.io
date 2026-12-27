@@ -152,6 +152,7 @@ jobs:
         shell: bash
         run: |
           curl -sfL "https://${GITHUB_REPOSITORY_OWNER,,}.github.io/latest.txt" -o "$RUNNER_TEMP/before.txt" || echo none > "$RUNNER_TEMP/before.txt"
+          curl -sfL "https://${GITHUB_REPOSITORY_OWNER,,}.github.io/made.json" -o "$RUNNER_TEMP/made.json" || echo none > "$RUNNER_TEMP/made.json"
           printf '%s\n%s\n' "$(cd builder && python -c "import sys; from nebula_builder import pack_version as p; print(p.current(sys.argv[1], sys.argv[2]))" ../pack ../options)" "$(git rev-parse HEAD)" > site/latest.txt
       - uses: actions/upload-pages-artifact@v5
         with:
@@ -161,6 +162,6 @@ jobs:
       - name: Tell Discord
         shell: bash
         env:
-          DISCORD_WEBHOOK: ${{ secrets.DISCORD_WEBHOOK }}                    # changes of the pack
+          DISCORD_WEBHOOK: ${{ secrets.DISCORD_WEBHOOK }}                    # changes of the pack and of what is in the downloads
           DISCORD_WEBHOOK_WEBSITE: ${{ secrets.DISCORD_WEBHOOK_WEBSITE }}    # everything else
-        run: python builder/tools/announce.py "$RUNNER_TEMP/before.txt" site/latest.txt "https://${GITHUB_REPOSITORY_OWNER,,}.github.io/"
+        run: python builder/tools/announce.py "$RUNNER_TEMP/before.txt" site/latest.txt "https://${GITHUB_REPOSITORY_OWNER,,}.github.io/" "$RUNNER_TEMP/made.json" site/made.json
