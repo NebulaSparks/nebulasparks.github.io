@@ -39,7 +39,10 @@ jobs:
           sparse-checkout: builder/data
           persist-credentials: false
       - id: read
-        run: echo "list=$(jq -c .versions builder/data/site-versions.json)" >> "$GITHUB_OUTPUT"
+        run: |
+          want='.versions'
+          if [ -f builder/data/bedrock-samples.json ]; then want='.versions + ["bedrock"]'; fi
+          echo "list=$(jq -c "$want" builder/data/site-versions.json)" >> "$GITHUB_OUTPUT"
 
   build:
     needs: versions
@@ -65,8 +68,10 @@ jobs:
       # The game's own files, straight from Mojang: only read to learn what each version looks like, never published.
       - uses: actions/cache@v6
         with:
-          path: builder/cache/versions
-          key: minecraft-${{ matrix.version }}-${{ hashFiles('builder/data/site-versions.json') }}
+          path: |
+            builder/cache/versions
+            builder/cache/bedrock/samples/resource_packs
+          key: minecraft-${{ matrix.version }}-${{ hashFiles('builder/data/site-versions.json', 'builder/data/bedrock-samples.json') }}
       # How this version is put together from the newest one: only worked out again when the builder changes, not for a new texture.
       - uses: actions/cache@v6
         with:
@@ -76,6 +81,9 @@ jobs:
           key: made-${{ matrix.version }}-${{ hashFiles('builder/nebula_builder/**', 'builder/data/**') }}
           restore-keys: made-${{ matrix.version }}-
       - run: python tools/fetch_versions.py --site ${{ matrix.version }} 26.4
+        working-directory: builder
+      - if: matrix.version == 'bedrock'
+        run: python tools/fetch_bedrock.py
         working-directory: builder
       - run: python -m nebula_builder site ../part --versions ${{ matrix.version }}
         working-directory: builder
