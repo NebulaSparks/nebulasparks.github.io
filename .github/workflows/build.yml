@@ -1,5 +1,6 @@
-# Builds Nebula for every Minecraft version and puts the website online. It starts by itself: a push to the (private) pack repository writes
-# latest.txt here. The pack is read with a key that can only read it.
+# Builds Nebula for the Minecraft versions a change touches and puts the website online. It starts by itself: a push to the (private) pack
+# repository writes latest.txt here. The pack is read with a key that can only read it.
+# What is already on the website and was made from the same textures, options and program is kept (builder/nebula_builder/reuse.py).
 name: Build Nebula
 
 on:
@@ -7,6 +8,11 @@ on:
     branches: [main]
     paths: ["latest.txt", ".github/workflows/build.yml"]
   workflow_dispatch:
+    inputs:
+      all:
+        description: Build every version again
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -25,7 +31,9 @@ jobs:
     if: vars.PACK_REPO != ''
     runs-on: ubuntu-latest
     outputs:
-      list: ${{ steps.read.outputs.list }}
+      list: ${{ steps.left.outputs.list }}
+      number: ${{ steps.left.outputs.number }}
+      kept: ${{ steps.left.outputs.kept }}
       commit: ${{ steps.which.outputs.commit }}
     steps:
       - uses: actions/checkout@v7
@@ -36,72 +44,92 @@ jobs:
           repository: ${{ vars.PACK_REPO }}
           ssh-key: ${{ secrets.PACK_KEY }}
           ref: ${{ steps.which.outputs.commit }}
-          sparse-checkout: builder/data
+          path: nebula
           persist-credentials: false
-      - id: read
+          fetch-depth: 0          # the version number is counted from the commits
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.15"
+      - run: python -m pip install --disable-pip-version-check pillow numpy
+      - id: left
+        env:
+          LIVE: ${{ inputs.all && '-' || format('https://{0}.github.io/', github.repository_owner) }}
         run: |
-          want='.versions'
-          if [ -f builder/data/bedrock-samples.json ]; then want='.versions + ["bedrock"]'; fi
-          echo "list=$(jq -c "$want" builder/data/site-versions.json)" >> "$GITHUB_OUTPUT"
+          mkdir kept
+          cd nebula/builder
+          python -m nebula_builder.reuse .. ../../kept "$LIVE" | tee -a "$GITHUB_OUTPUT"
+      - if: steps.left.outputs.kept != '0'
+        uses: actions/upload-artifact@v7
+        with:
+          name: part-kept
+          path: kept
+          compression-level: 0
+          retention-days: 1
 
   build:
     needs: versions
-    name: Minecraft ${{ matrix.version }}
+    if: needs.versions.outputs.list != '[]'
+    name: Minecraft ${{ matrix.versions }}
     runs-on: windows-latest
     timeout-minutes: 45
     strategy:
       matrix:
-        version: ${{ fromJson(needs.versions.outputs.list) }}
+        versions: ${{ fromJson(needs.versions.outputs.list) }}
+    env:
+      NEBULA_VERSION: ${{ needs.versions.outputs.number }}
     steps:
       - run: git config --global core.longpaths true
+      - run: git config --global checkout.workers 0
       - uses: actions/checkout@v7
         with:
           repository: ${{ vars.PACK_REPO }}
           ssh-key: ${{ secrets.PACK_KEY }}
           ref: ${{ needs.versions.outputs.commit }}
           persist-credentials: false
-          fetch-depth: 0          # the version number is counted from the commits
       - uses: actions/setup-python@v7
         with:
           python-version: "3.15"
-      - run: python -m pip install pillow numpy
+      - run: python -m pip install --no-compile --disable-pip-version-check pillow numpy
       # The game's own files, straight from Mojang: only read to learn what each version looks like, never published.
       - uses: actions/cache@v6
         with:
           path: |
             builder/cache/versions
             builder/cache/bedrock/samples/resource_packs
-          key: minecraft-${{ matrix.version }}-${{ hashFiles('builder/data/site-versions.json', 'builder/data/bedrock-samples.json') }}
-      # How this version is put together from the newest one: only worked out again when the builder changes, not for a new texture.
+          key: minecraft-${{ matrix.versions }}-${{ hashFiles('builder/data/site-versions.json', 'builder/data/bedrock-samples.json') }}
+      # How a version is put together from the newest one: only worked out again when the builder changes, not for a new texture.
       - uses: actions/cache@v6
         with:
           path: |
             builder/cache/recipes
             builder/cache/inventory
-          key: made-${{ matrix.version }}-${{ hashFiles('builder/nebula_builder/**', 'builder/data/**') }}
-          restore-keys: made-${{ matrix.version }}-
-      - run: python tools/fetch_versions.py --site ${{ matrix.version }} 26.4
+          key: made-${{ matrix.versions }}-${{ hashFiles('builder/nebula_builder/**', 'builder/data/**') }}
+          restore-keys: made-${{ matrix.versions }}-
+      - run: python tools/fetch_versions.py --site ${{ matrix.versions }} 26.4
         working-directory: builder
-      - if: matrix.version == 'bedrock'
+      - if: contains(matrix.versions, 'bedrock')
         run: python tools/fetch_bedrock.py
         working-directory: builder
-      - run: python -m nebula_builder site ../part --versions ${{ matrix.version }}
+      - run: python -m nebula_builder site ../part --versions ${{ matrix.versions }}
         working-directory: builder
       - uses: actions/upload-artifact@v7
         with:
-          name: part-${{ matrix.version }}
+          name: part-${{ strategy.job-index }}
           path: part
+          compression-level: 1
           retention-days: 1
 
   # Only when every version worked: until then the website stays as it was.
   publish:
     needs: [versions, build]
+    if: ${{ !cancelled() && needs.versions.result == 'success' && (needs.build.result == 'success' || needs.build.result == 'skipped') }}
     runs-on: windows-latest
     environment:
       name: github-pages
       url: ${{ steps.page.outputs.page_url }}
     steps:
       - run: git config --global core.longpaths true
+      - run: git config --global checkout.workers 0
       - uses: actions/checkout@v7
         with:
           repository: ${{ vars.PACK_REPO }}
@@ -112,10 +140,11 @@ jobs:
       - uses: actions/setup-python@v7
         with:
           python-version: "3.15"
-      - run: python -m pip install pillow numpy
+      - run: python -m pip install --no-compile --disable-pip-version-check pillow numpy
       - uses: actions/download-artifact@v8
         with:
           path: parts
+          pattern: part-*
       - run: python -m nebula_builder site ../site --join ../parts
         working-directory: builder
       # What the website shows now, so that Discord hears about every commit since then.
