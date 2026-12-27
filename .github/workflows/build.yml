@@ -132,5 +132,6 @@ jobs:
       - name: Tell Discord
         shell: bash
         env:
-          DISCORD_WEBHOOK: ${{ secrets.DISCORD_WEBHOOK }}
+          DISCORD_WEBHOOK: ${{ secrets.DISCORD_WEBHOOK }}                    # changes of the pack
+          DISCORD_WEBHOOK_WEBSITE: ${{ secrets.DISCORD_WEBHOOK_WEBSITE }}    # everything else
         run: python builder/tools/announce.py "$RUNNER_TEMP/before.txt" site/latest.txt "https://${GITHUB_REPOSITORY_OWNER,,}.github.io/"
